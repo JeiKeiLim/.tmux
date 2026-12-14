@@ -391,6 +391,15 @@ tmux_conf_copy_to_os_clipboard=false
 # Binding syncrhonize-panes shortcut
 bind C-y setw synchronize-panes\; display-message "synchronize-panes is now #{?pane_synchronized,on,off}"
 
+# Show the active pane, live and read-only, in a "dashboard" session; press the keys
+# again on the same pane (or on its mirror) to stop showing it. See dashboard.sh.
+# Ctrl+m cannot be the key here: a terminal sends it as Enter, which enters copy-mode.
+bind C-w run-shell -b "~/.tmux/dashboard.sh toggle '#{pane_id}' '#{client_tty}'"
+
+# tmux-resurrect: leave the dashboard session out of the saved state, its mirrors
+# cannot be brought back after a restart.
+set -g @resurrect-hook-post-save-layout "~/.tmux/dashboard.sh resurrect"
+
 # -- tpm -----------------------------------------------------------------------
 
 # while I don't use tpm myself, many people requested official support so here

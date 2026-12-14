@@ -13,6 +13,7 @@ Modification lists:
 
 - Use hightlighted panes as default
 - Add syncrhonize-pane shortcut to `<prefix> C+s`
+- Show a live, read-only copy of a pane in a `dashboard` session with `<prefix> C+w`
 
 
 Installation
@@ -197,6 +198,8 @@ This configuration uses the following bindings:
  - `<prefix> +` maximizes the current pane to a new window
 
  - `<prefix> m` toggles mouse mode on or off
+ - `<prefix> C-w` shows the active pane, live and read-only, in the
+   `dashboard` session, or stops showing it when it is already shown
 
  - `<prefix> U` launches Urlview (if available)
  - `<prefix> F` launches Facebook PathPicker (if available)
@@ -368,6 +371,40 @@ countdown), the script fetches https://ollama.com/api/balance:
    `@ollama_usage_ts`) so the status line does not hit the API on every
    refresh (the API allows 10 requests per minute)
 3. Requires `jq` to be installed
+
+### Showing panes in a `dashboard` session
+
+`dashboard.sh` shows a live, read-only copy of a pane (a *mirror*) in a
+separate `dashboard` session, to watch several panes side by side.
+
+Enable it in `~/.tmux.conf.local`, the copy in your home directory that tmux
+reads (see the installation steps above for how the copy is made), and reload
+the configuration with `<prefix> r`. It needs tmux 3.4 or newer.
+
+```
+bind C-w run-shell -b "~/.tmux/dashboard.sh toggle '#{pane_id}' '#{client_tty}'"
+set -g @resurrect-hook-post-save-layout "~/.tmux/dashboard.sh resurrect"
+```
+
+- Press `<prefix> C-w` on a pane to show it in the dashboard. Each further pane
+  lands next to the others, in the same dashboard window. Switch to the
+  dashboard with `tmux attach -t dashboard` (or `prefix s`).
+- Press `<prefix> C-w` again on the same pane, or on its mirror in the
+  dashboard, to stop showing it. A mirror also closes when its pane is closed,
+  and the dashboard session ends when its last mirror is closed.
+- A mirror is a copy of what the pane shows, refreshed about once a second. It
+  keeps the colours. When it is smaller than the pane, it shows the bottom left
+  part of it: the top rows and the right columns are left out. It always shows
+  the live screen, so it does not follow the scrolled view while the pane is in
+  copy mode. Nothing typed in the dashboard reaches the mirrored program.
+- When the last mirror closes while a terminal is showing the dashboard, tmux
+  moves that terminal to the session that was used most recently, so whatever
+  is typed next goes to that session.
+- The second line keeps tmux-resurrect from saving the dashboard session, which
+  cannot be restored after a restart. It is only needed with tmux-resurrect.
+
+The interval between two refreshes is set in seconds, for example
+`set -g @dashboard_interval 0.5`.
 
 ### Accessing the macOS clipboard from within tmux sessions (tmux `< 2.6`)
 
