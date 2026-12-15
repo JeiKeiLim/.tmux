@@ -394,7 +394,8 @@ set -g @resurrect-hook-post-save-layout "~/.tmux/dashboard.sh resurrect"
   dashboard with `tmux attach -t dashboard` (or `prefix s`).
 - Press `<prefix> C-w` again on the same pane, or on its mirror in the
   dashboard, to stop showing it. A mirror also closes when its pane is closed,
-  and the dashboard session ends when its last mirror is closed.
+  and the dashboard session ends when its last mirror is closed, unless a
+  window or a pane opened in that session is still there.
 - A mirror is a copy of what the pane shows, refreshed about once a second. It
   keeps the colours. When it is smaller than the pane, it shows the bottom left
   part of it: the top rows and the right columns are left out. It always shows
@@ -418,15 +419,21 @@ set -g @resurrect-hook-post-save-layout "~/.tmux/dashboard.sh resurrect"
   `Tab` completes session names in the line instead. The message goes to
   whatever runs in the pane, so when that is a shell, `Enter` runs it as a
   command.
-- When the last mirror closes while a terminal is showing the dashboard, tmux
-  moves that terminal to the session that was used most recently, so whatever
-  is typed next goes to that session.
+- A window or a pane opened in the dashboard session, with `prefix c` or
+  `prefix -` for instance, is not a mirror: `Enter` in it goes to that pane,
+  as in any other session. In the dashboard window, such a pane has no
+  scrollback and a title above it, like the mirrors.
+- When closing the last mirror ends the dashboard session while a terminal is
+  showing it, tmux moves that terminal to the session that was used most
+  recently, so whatever is typed next goes to that session. While a window or
+  a pane of the dashboard session is left, the terminal stays there.
 - The second `run-shell` line gives the dashboard session its keys, `Enter`
   among them. The keys are a copy of the keys that work without the prefix,
   such as the mouse; the copy is made when this line runs and when a mirror is
   added.
-- The last line keeps tmux-resurrect from saving the dashboard session, which
-  cannot be restored after a restart. It is only needed with tmux-resurrect.
+- The last line keeps tmux-resurrect from saving the dashboard session: its
+  mirrors cannot be restored after a restart, and windows opened in that
+  session are not saved either. It is only needed with tmux-resurrect.
 
 The interval between two refreshes is set in seconds, for example
 `set -g @dashboard_interval 0.5`.
