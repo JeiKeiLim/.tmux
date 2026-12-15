@@ -13,7 +13,7 @@ Modification lists:
 
 - Use hightlighted panes as default
 - Add syncrhonize-pane shortcut to `<prefix> C+s`
-- Show a live, read-only copy of a pane in a `dashboard` session with `<prefix> C+w`
+- Show a live copy of a pane in a `dashboard` session with `<prefix> C+w`, and type messages to it from there with `Enter`
 
 
 Installation
@@ -198,8 +198,9 @@ This configuration uses the following bindings:
  - `<prefix> +` maximizes the current pane to a new window
 
  - `<prefix> m` toggles mouse mode on or off
- - `<prefix> C-w` shows the active pane, live and read-only, in the
-   `dashboard` session, or stops showing it when it is already shown
+ - `<prefix> C-w` shows the active pane, live, in the `dashboard` session,
+   or stops showing it when it is already shown; in the dashboard, `Enter`
+   in a mirror types a message to that pane
 
  - `<prefix> U` launches Urlview (if available)
  - `<prefix> F` launches Facebook PathPicker (if available)
@@ -374,8 +375,9 @@ countdown), the script fetches https://ollama.com/api/balance:
 
 ### Showing panes in a `dashboard` session
 
-`dashboard.sh` shows a live, read-only copy of a pane (a *mirror*) in a
-separate `dashboard` session, to watch several panes side by side.
+`dashboard.sh` shows a live copy of a pane (a *mirror*) in a separate
+`dashboard` session, to watch several panes side by side, and lets you type
+messages to them from there.
 
 Enable it in `~/.tmux.conf.local`, the copy in your home directory that tmux
 reads (see the installation steps above for how the copy is made), and reload
@@ -383,6 +385,7 @@ the configuration with `<prefix> r`. It needs tmux 3.4 or newer.
 
 ```
 bind C-w run-shell -b "~/.tmux/dashboard.sh toggle '#{pane_id}' '#{client_tty}'"
+run-shell -b "~/.tmux/dashboard.sh keys 2>/dev/null || :"
 set -g @resurrect-hook-post-save-layout "~/.tmux/dashboard.sh resurrect"
 ```
 
@@ -396,11 +399,31 @@ set -g @resurrect-hook-post-save-layout "~/.tmux/dashboard.sh resurrect"
   keeps the colours. When it is smaller than the pane, it shows the bottom left
   part of it: the top rows and the right columns are left out. It always shows
   the live screen, so it does not follow the scrolled view while the pane is in
-  copy mode. Nothing typed in the dashboard reaches the mirrored program.
+  copy mode. Keys typed in the dashboard do not reach the mirrored program,
+  apart from a message (next point).
+- To send a message to a mirrored pane, for example to a Claude Code or
+  opencode session, press `Enter` in its mirror in the dashboard, type the
+  message, and press `Enter` again. The pane gets it as if it had been typed
+  there followed by `Enter`. `Escape` or `Ctrl-c` closes the line without
+  sending anything (with `status-keys vi`, only `Ctrl-c`), and `Up` brings
+  back the previous message. A message is one line:
+  of pasted text with line breaks, only the first line is sent. `Enter` does
+  nothing while the mirror itself is in copy mode, for example after
+  `prefix [` in it: leave copy mode there with `q` first. Nothing is sent
+  while the mirrored pane is in copy mode, for example after `prefix Enter`
+  in it, or has been closed: a note says so. Only text goes this way; keys
+  such as `Esc` to interrupt, or the arrow keys, need the real pane, and
+  `Tab` completes session names in the line instead. The message goes to
+  whatever runs in the pane, so when that is a shell, `Enter` runs it as a
+  command.
 - When the last mirror closes while a terminal is showing the dashboard, tmux
   moves that terminal to the session that was used most recently, so whatever
   is typed next goes to that session.
-- The second line keeps tmux-resurrect from saving the dashboard session, which
+- The second `run-shell` line gives the dashboard session its keys, `Enter`
+  among them. The keys are a copy of the keys that work without the prefix,
+  such as the mouse; the copy is made when this line runs and when a mirror is
+  added.
+- The last line keeps tmux-resurrect from saving the dashboard session, which
   cannot be restored after a restart. It is only needed with tmux-resurrect.
 
 The interval between two refreshes is set in seconds, for example

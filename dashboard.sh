@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# dashboard.sh - live, read-only mirrors of tmux panes, in a separate "dashboard" session
+# dashboard.sh - live mirrors of tmux panes, in a separate "dashboard" session
 #
 # Press the dashboard key on a pane (see the binding in .tmux.conf.local) and a pane
 # that mirrors it appears in the "dashboard" session. Every pane you add lands next to
@@ -11,14 +11,20 @@
 # A mirror is an ordinary pane running this script. It captures the source pane about
 # once a second and redraws the result, colours kept; what does not fit is left out,
 # starting from the top right. It always shows the live screen, not the scrolled view of
-# copy mode. It is read-only: nothing typed in the dashboard reaches the mirrored
-# program.
+# copy mode. Keys typed in the dashboard do not reach the mirrored program, with one
+# exception: Enter in a mirror that is not itself in copy mode opens a line in which a message
+# to the mirrored pane can be typed; when that pane is closed or in copy mode, a note says so
+# instead. Enter sends the message to that pane, as if it had been typed there followed by
+# Enter; Escape closes the line without sending anything. A message is a single line.
 #
 # Needs tmux 3.4 or newer and bash 3 or newer.
 #
 # Subcommands:
 #   toggle <pane-id> [<client-tty>]   add or remove one mirror (what the key runs)
 #   mirror <pane-id> <interval>        runs as the command of a dashboard pane
+#   keys                               sets the keys of the dashboard session (see .tmux.conf.local)
+#   prompt <pane-number> <client-tty>  opens the line a message is typed in (run by Enter)
+#   send <pane-number> <client-tty>    sends that message (run when the line is sent with Enter)
 #   resurrect <save-file>              tmux-resurrect hook, see below
 #
 # Option:
@@ -33,6 +39,10 @@ SESSION=dashboard
 # tmux targets that only match the dashboard by its exact name.
 SESSION_ID="=$SESSION:"
 WINDOW="=$SESSION:$SESSION"
+# The key table of the dashboard session: Enter in a mirror opens the message line, see keys.
+KEYS=dashboard
+# The tmux option in which keys keeps the path of this script, for the commands tmux runs.
+SCRIPT=@dashboard_script
 
 # How a mirror is titled: session and window of the source pane, plus its pane number
 # when the window has more than one pane (tenet:2, hermes:2.3).
@@ -65,6 +75,114 @@ spread() {
         2) tmux select-layout -t "$WINDOW" even-horizontal >/dev/null 2>&1 ;;
         *) tmux select-layout -t "$WINDOW" tiled >/dev/null 2>&1 ;;
     esac
+}
+
+# Gives the dashboard session its own key table, in which Enter in a mirror that is not itself
+# in copy mode opens the line for a message to the mirrored pane. A session looks keys up in its
+# key table only, not in the root table as well, so the root table is copied first: without the
+# copy, a click would no longer select a pane in the dashboard. The copy is fresh when a mirror
+# is added and when the configuration is loaded; keys of the root table that change in between
+# wait for the next of the two.
+keys() {
+    tmux unbind -T "$KEYS" -a >/dev/null 2>&1            # also drops copies of keys since unbound
+    # The key table is printed before the key and the command, so the first -T root is the one.
+    # Only that name is replaced in the line as it is printed: to rebuild the line from its
+    # fields would squeeze the spaces inside a quoted argument.
+    tmux list-keys -T root 2>/dev/null \
+        | LC_ALL=C awk -v keys="$KEYS" '$1 == "bind-key" { sub(/-T root /, "-T " keys " ") } { print }' \
+        | tmux source-file -
+    # The binding keeps the path of this script. A copy of an older script put in its place
+    # would answer Enter with its usage text.
+    tmux set-option -g "$SCRIPT" "$SELF" \; \
+        bind -T "$KEYS" Enter "if -F '#{?pane_in_mode,0,1}' { run-shell \"#{q:$SCRIPT} prompt #{pane_id} #{client_tty}\" }"
+    # Only the session the dashboard made: a session of the same name that it did not make is left alone.
+    if [ "$(tmux show-options -qv -t "$SESSION_ID" @dashboard 2>/dev/null)" = 1 ]; then
+        tmux set-option -q -t "$SESSION_ID" key-table "$KEYS"
+    fi
+}
+
+# Checks that a message can be sent to the pane mirrored by $1, a pane id: it must be a mirror
+# of a pane that still runs and is not in copy mode. SOURCE then holds that pane and
+# SOURCE_LABEL its label. Otherwise the reason is shown on client $2 and 1 is returned.
+can_send() {
+    local info state
+    # Closed panes are not errors here: display-message prints empty values for them.
+    info=$(tmux display-message -p -t "$1" $'#{pane_id}\t#{@dashboard_source}' 2>/dev/null) || info=
+    if [ -z "${info%%$'\t'*}" ]; then
+        note "Dashboard: this mirror is closed." "$2"
+        return 1
+    fi
+    SOURCE=${info#*$'\t'}
+    if [ -z "$SOURCE" ]; then
+        note "Dashboard: this pane is not a mirror." "$2"
+        return 1
+    fi
+    state=$(tmux display-message -p -t "$SOURCE" $'#{pane_dead}\t#{pane_in_mode}\t'"$LABEL" 2>/dev/null) || state=
+    rest=${state#*$'\t'}
+    SOURCE_LABEL=${rest#*$'\t'}
+    # An empty first value is a pane that is gone, 1 a pane whose program has exited.
+    if [ "${state%%$'\t'*}" != 0 ]; then
+        note "Dashboard: the pane this mirror showed is closed." "$2"
+        return 1
+    fi
+    if [ "${rest%%$'\t'*}" = 1 ]; then
+        note "Dashboard: $SOURCE_LABEL is in copy mode; leave copy mode there first." "$2"
+        return 1
+    fi
+}
+
+# Name of the buffer in which tmux keeps the message typed on client $2 for the mirror pane
+# number $1, from the moment Enter closes the message line until send has read it.
+message_buffer() {
+    local name="dashboard-$1-$2"
+    printf '%s\n' "${name//\//-}"
+}
+
+# Opens, on client $2, the line in which a message to the pane mirrored by $1, a pane id, is
+# typed. Enter in the dashboard runs this.
+prompt() {
+    local pane="${1#%}" client="$2" label
+    can_send "%$pane" "$client" || return 1
+    # The line shows the label as it is, except that a comma in it becomes a space: a comma would
+    # split the text of the line. tmux expands that text as a format and runs strftime on it, so
+    # # and % are doubled.
+    label=${SOURCE_LABEL//,/ }
+    label=${label//#/##}
+    label=${label//%/%%}
+    # The message is kept in a buffer until send reads it. Put straight into the command that
+    # runs send, it would be cut apart by quotes in it, and any "#{" or "#(" in it would be run
+    # as a tmux format. The pane goes in as a number: tmux would take "%1" or "%12" in this
+    # command for the place of the message. "--" ends the flags of set-buffer, so that a
+    # message that starts with a dash is not read as one of them.
+    # The call is not waited for: tmux answers it only when the line is closed, and never when
+    # the terminal goes away with the line open. Waiting would keep this script, and behind it
+    # the keys of the terminal, waiting for good.
+    tmux command-prompt -b -t "$client" -T target -p "message to $label:" \
+        "set-buffer -b $(message_buffer "$pane" "$client") -- \"%%%\" ; run-shell \"#{q:$SCRIPT} send $pane $client\""
+}
+
+# Sends to the pane mirrored by pane %$1 the message typed on client $2 (see prompt), as if it
+# had been typed in that pane followed by Enter. The message is pasted from the buffer, since a
+# long one would not fit in a single tmux command.
+send() {
+    local client="$2" buffer
+    buffer=$(message_buffer "$1" "$client")
+    tmux show-buffer -b "$buffer" >/dev/null 2>&1 || return 0   # the line was closed without a message
+    if ! can_send "%$1" "$client"; then
+        tmux delete-buffer -b "$buffer" >/dev/null 2>&1       # not in the list of buffers to paste
+        return 1
+    fi
+    # The Enter goes into the buffer with the message and is pasted with it, so that the whole
+    # message is written to this one pane: sent as a key, Enter would also reach the other panes
+    # of the window when synchronize-panes is on there. The paste turns the line feed into
+    # Enter. It fails when the program of the pane has exited in the meantime: then the buffer
+    # is not deleted and nothing is sent.
+    if ! tmux set-buffer -a -b "$buffer" $'\n' \; paste-buffer -d -b "$buffer" -t "$SOURCE"; then
+        tmux delete-buffer -b "$buffer" >/dev/null 2>&1
+        note "Dashboard: could not send to $SOURCE_LABEL" "$client"
+        return 1
+    fi
+    note "Dashboard: sent to $SOURCE_LABEL" "$client"
 }
 
 toggle() {
@@ -145,6 +263,7 @@ toggle() {
         note "Dashboard: could not add $label" "$client"
         return 1
     fi
+    keys
     # select-pane ignores -T when -d is in the same command, so they are two commands.
     tmux set-option -p -t "$pane" @dashboard_source "$target" \; \
         select-pane -t "$pane" -T "$label" \; \
@@ -161,9 +280,7 @@ mirror() {
 
     # The pane is resized whenever the dashboard window changes. Each SIGWINCH counts
     # up "winsig", so that no resize is missed, and ends the pause in between two
-    # captures, so that the next capture and redraw come at once. Nothing else may
-    # reach the pane: a message from the shell would end up on screen.
-    exec 2>/dev/null
+    # captures, so that the next capture and redraw come at once.
     trap 'winsig=$((winsig + 1)); [ -n "$sleeper" ] && kill "$sleeper" 2>/dev/null' WINCH
     read_size() {
         size=$(stty size </dev/tty 2>/dev/null) && [ -n "$size" ] || return 1
@@ -529,9 +646,19 @@ END {
 
 '
 
-case "${1:-}" in
-    toggle) shift; toggle "$@" ;;
-    mirror) shift; mirror "$@" ;;
-    resurrect) resurrect "$2" ;;
-    *) printf 'usage: %s toggle|mirror|resurrect ...\n' "$0" >&2; exit 2 ;;
+# tmux runs toggle, prompt and send from a key, keys when the configuration is loaded, and
+# resurrect from a hook of tmux-resurrect; all through run-shell. run-shell shows whatever such a
+# command prints, and the fact that it failed, in a pane: it puts that pane in view mode with the
+# text. A mirror is the command of its pane instead: whatever it prints is written into the pane,
+# between two frames. So all of them keep errors to themselves and report only through notes,
+# and always end with success.
+cmd=${1:-}
+case "$cmd" in
+    toggle|mirror|keys|prompt|send|resurrect)
+        exec 2>/dev/null
+        shift
+        "$cmd" "$@"
+        exit 0 ;;
+    *) printf 'usage: %s toggle|mirror|keys|prompt|send|resurrect ...\n' "$0" >&2; exit 2 ;;
 esac
+
