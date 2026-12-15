@@ -407,9 +407,11 @@ set -g @resurrect-hook-post-save-layout "~/.tmux/dashboard.sh resurrect"
   there followed by `Enter`. `Escape` or `Ctrl-c` closes the line without
   sending anything (with `status-keys vi`, only `Ctrl-c`), and `Up` brings
   back the previous message. A message is one line:
-  of pasted text with line breaks, only the first line is sent. `Enter` does
-  nothing while the mirror itself is in copy mode, for example after
-  `prefix [` in it: leave copy mode there with `q` first. Nothing is sent
+  of pasted text with line breaks, only the first line is sent. While the
+  mirror itself is in another mode, such as copy mode after `prefix [` in
+  it or the session list after `prefix s` in it, `Enter` goes to that mode,
+  as in any other pane, instead of opening the line: it chooses the session
+  in the list. Leave copy mode there with `q` first. Nothing is sent
   while the mirrored pane is in copy mode, for example after `prefix Enter`
   in it, or has been closed: a note says so. Only text goes this way; keys
   such as `Esc` to interrupt, or the arrow keys, need the real pane, and

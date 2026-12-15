@@ -12,10 +12,12 @@
 # once a second and redraws the result, colours kept; what does not fit is left out,
 # starting from the top right. It always shows the live screen, not the scrolled view of
 # copy mode. Keys typed in the dashboard do not reach the mirrored program, with one
-# exception: Enter in a mirror that is not itself in copy mode opens a line in which a message
-# to the mirrored pane can be typed; when that pane is closed or in copy mode, a note says so
-# instead. Enter sends the message to that pane, as if it had been typed there followed by
-# Enter; Escape closes the line without sending anything. A message is a single line.
+# exception: Enter in a mirror that is in no mode opens a line in which a message to the
+# mirrored pane can be typed; when that pane is closed or in copy mode, a note says so
+# instead. In a mode of the mirror, copy mode or the session list for instance, Enter goes to
+# that mode, as in any other pane. Enter sends the message to that pane, as if it had been
+# typed there followed by Enter; Escape closes the line without sending anything. A message is
+# a single line.
 #
 # Needs tmux 3.4 or newer and bash 3 or newer.
 #
@@ -39,7 +41,8 @@ SESSION=dashboard
 # tmux targets that only match the dashboard by its exact name.
 SESSION_ID="=$SESSION:"
 WINDOW="=$SESSION:$SESSION"
-# The key table of the dashboard session: Enter in a mirror opens the message line, see keys.
+# The key table of the dashboard session: Enter in a mirror that is in no mode opens the message
+# line, see keys.
 KEYS=dashboard
 # The tmux option in which keys keeps the path of this script, for the commands tmux runs.
 SCRIPT=@dashboard_script
@@ -77,8 +80,8 @@ spread() {
     esac
 }
 
-# Gives the dashboard session its own key table, in which Enter in a mirror that is not itself
-# in copy mode opens the line for a message to the mirrored pane. A session looks keys up in its
+# Gives the dashboard session its own key table, in which Enter in a mirror that is in no mode
+# opens the line for a message to the mirrored pane. A session looks keys up in its
 # key table only, not in the root table as well, so the root table is copied first: without the
 # copy, a click would no longer select a pane in the dashboard. The copy is fresh when a mirror
 # is added and when the configuration is loaded; keys of the root table that change in between
@@ -93,8 +96,18 @@ keys() {
         | tmux source-file -
     # The binding keeps the path of this script. A copy of an older script put in its place
     # would answer Enter with its usage text.
+    # A pane in a mode gets its keys from the key table of the session when the mode has no
+    # table of its own (the session list, the buffer list, the clock) or has none for the key
+    # (Enter in emacs copy mode). Enter is bound here, so in a mode it must act as it does in
+    # a pane of any other session, where it is not bound: tmux gives such a key to a mode
+    # without a table of its own and drops it when the table of the mode lacks it. send-keys
+    # does the same, and without this Enter chose nothing in the session list of a mirror.
+    # It addresses the pane the key was pressed in, so it needs no target (a target given as
+    # a format is not expanded in a binding). It gives a key to a mode without a table of its
+    # own only when run for the client that pressed the key, as it is from here; from the
+    # command line or from run-shell that key would be dropped.
     tmux set-option -g "$SCRIPT" "$SELF" \; \
-        bind -T "$KEYS" Enter "if -F '#{?pane_in_mode,0,1}' { run-shell \"#{q:$SCRIPT} prompt #{pane_id} #{client_tty}\" }"
+        bind -T "$KEYS" Enter "if -F '#{?pane_in_mode,0,1}' { run-shell \"#{q:$SCRIPT} prompt #{pane_id} #{client_tty}\" } { send-keys Enter }"
     # Only the session the dashboard made: a session of the same name that it did not make is left alone.
     if [ "$(tmux show-options -qv -t "$SESSION_ID" @dashboard 2>/dev/null)" = 1 ]; then
         tmux set-option -q -t "$SESSION_ID" key-table "$KEYS"
