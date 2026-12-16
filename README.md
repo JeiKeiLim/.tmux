@@ -392,6 +392,14 @@ set -g @resurrect-hook-post-save-layout "~/.tmux/dashboard.sh resurrect"
 - Press `<prefix> C-w` on a pane to show it in the dashboard. Each further pane
   lands next to the others, in the same dashboard window. Switch to the
   dashboard with `tmux attach -t dashboard` (or `prefix s`).
+- A mirror is titled with the key its session has in the session list
+  (`prefix s`), then the session, window and pane it shows, as in
+  `[2] tenet:2.3`; a window with a single pane has no pane number. That is
+  the key to press in the session list to switch to the session: the number
+  of its line, then `M-a`, `M-b`, … from the eleventh line on, and no key
+  past line 35. A session group (`new-session -t`) takes one line, that of
+  its first session, and a mirror of another session of the group gets that
+  line's key. The title follows the list as sessions are opened and closed.
 - Press `<prefix> C-w` again on the same pane, or on its mirror in the
   dashboard, to stop showing it. A mirror also closes when its pane is closed,
   and the dashboard session ends when its last mirror is closed, unless a

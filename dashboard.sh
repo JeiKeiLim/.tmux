@@ -6,7 +6,8 @@
 # that mirrors it appears in the "dashboard" session. Every pane you add lands next to
 # the others, in the same dashboard window. Press the key again on the same pane, or on
 # its mirror, and the mirror goes away. A mirror also closes by itself when its source
-# pane is closed.
+# pane is closed. A mirror is titled with the key its session has in the session list, the
+# one to press there when the list has one for it, then what it shows, as in [2] tenet:2.3.
 #
 # A mirror is an ordinary pane running this script. It captures the source pane about
 # once a second and redraws the result, colours kept; what does not fit is left out,
@@ -49,7 +50,8 @@ KEYS=dashboard
 SCRIPT=@dashboard_script
 
 # How a mirror is titled: session and window of the source pane, plus its pane number
-# when the window has more than one pane (tenet:2, hermes:2.3).
+# when the window has more than one pane (tenet:2, hermes:2.3). label_of puts in front of
+# it the key the session list gives the line of its session (see list_number).
 LABEL='#S:#I#{?#{>:#{window_panes},1},.#P,}'
 
 command -v tmux >/dev/null 2>&1 || tmux() { "$TMUX_PROGRAM" "$@"; }
@@ -79,6 +81,73 @@ spread() {
         2) tmux select-layout -t "$WINDOW" even-horizontal >/dev/null 2>&1 ;;
         *) tmux select-layout -t "$WINDOW" tiled >/dev/null 2>&1 ;;
     esac
+}
+
+# Prints one line per session, as list_number reads them: the id of the session and its
+# group, tab separated.
+session_lines() {
+    tmux list-sessions -F $'#{session_id}\t#{session_group}' 2>/dev/null
+}
+
+# Prints the key the session list shows before session $1, of group $2, the lines of
+# session_lines being on stdin: the number of the line, 0, 1, ..., 9, then M-a, M-b, ...
+# (window_tree_get_key in tmux). The list orders the sessions by id, and shows a session
+# group as one session only, the first of the group, which has the smallest id
+# (window_tree_build in tmux). A session of a group that is not that first one has no line
+# of its own; the key is the key of its group's line, the one the list gives when it is
+# opened outside the group, as in the dashboard. $1 is a session id as tmux writes it, a
+# dollar sign and a number. Prints nothing when the lines do not have that session, or when
+# the list has no key for the line (it has keys for 36 lines only).
+list_number() {
+    LC_ALL=C ID="${1#\$}" GROUP="$2" awk -F'\t' '
+        BEGIN {
+            id = ENVIRON["ID"] + 0
+            group = ENVIRON["GROUP"]
+            rank = 0
+        }
+        {
+            n += 1
+            ids[n] = substr($1, 2) + 0
+            groups[n] = substr($0, index($0, "\t") + 1)     # a group name can hold tabs
+            if (ids[n] == id) { found = 1 }
+        }
+        END {
+            if (!found) { exit }
+            for (i = 1; i <= n; i++) {
+                g = groups[i]
+                if (g != "" && (!(g in first) || ids[i] < first[g])) { first[g] = ids[i] }
+            }
+            line = id
+            if (group != "" && (group in first)) { line = first[group] }
+            for (i = 1; i <= n; i++) {
+                if (ids[i] >= line) { continue }
+                g = groups[i]
+                if (g != "" && first[g] != ids[i]) { continue }
+                rank += 1
+            }
+            if (rank < 10) { print rank }
+            else if (rank < 36) { printf "M-%c\n", 97 + rank - 10 }
+        }'
+}
+
+# The label that names a mirror of pane $1: the key of its session in the session list,
+# then the label (see LABEL). A pane that is gone gives an empty label, as display-message
+# does: the key pressed on the mirror of a closed pane still has to remove the mirror.
+label_of() {
+    local info rest label number
+    info=$(tmux display-message -p -t "$1" $'#{session_id}\t#{session_group}\t'"$LABEL" 2>/dev/null) \
+        || return 1
+    label=${info##*$'\t'}                                 # the label comes last; a group can hold tabs
+    rest=${info%$'\t'*}                                   # session id and group
+    number=
+    if [ -n "${info%%$'\t'*}" ]; then
+        number=$(session_lines | list_number "${info%%$'\t'*}" "${rest#*$'\t'}")
+    fi
+    if [ -z "$number" ]; then
+        printf '%s\n' "$label"
+    else
+        printf '[%s] %s\n' "$number" "$label"
+    fi
 }
 
 # Gives the dashboard session its own key table, in which Enter in a mirror that is in no mode
@@ -125,7 +194,7 @@ keys() {
 # of a pane that still runs and is not in copy mode. SOURCE then holds that pane and
 # SOURCE_LABEL its label. Otherwise the reason is shown on client $2 and 1 is returned.
 can_send() {
-    local info state
+    local info state rest dead inmode sid group number
     # Closed panes are not errors here: display-message prints empty values for them.
     info=$(tmux display-message -p -t "$1" $'#{pane_id}\t#{@dashboard_source}' 2>/dev/null) || info=
     if [ -z "${info%%$'\t'*}" ]; then
@@ -137,15 +206,23 @@ can_send() {
         note "Dashboard: this pane is not a mirror." "$2"
         return 1
     fi
-    state=$(tmux display-message -p -t "$SOURCE" $'#{pane_dead}\t#{pane_in_mode}\t'"$LABEL" 2>/dev/null) || state=
-    rest=${state#*$'\t'}
-    SOURCE_LABEL=${rest#*$'\t'}
-    # An empty first value is a pane that is gone, 1 a pane whose program has exited.
-    if [ "${state%%$'\t'*}" != 0 ]; then
+    state=$(tmux display-message -p -t "$SOURCE" \
+        $'#{pane_dead}\t#{pane_in_mode}\t#{session_id}\t#{session_group}\t'"$LABEL" 2>/dev/null) || state=
+    SOURCE_LABEL=${state##*$'\t'}                          # the label comes last; a group can hold tabs
+    rest=${state%$'\t'*}                                   # dead, in mode, session and group
+    dead=${rest%%$'\t'*}; rest=${rest#*$'\t'}              # in mode, session and group
+    inmode=${rest%%$'\t'*}; rest=${rest#*$'\t'}            # session and group
+    sid=${rest%%$'\t'*}; group=${rest#*$'\t'}
+    if [ -n "$sid" ]; then
+        number=$(session_lines | list_number "$sid" "$group")
+        [ -z "$number" ] || SOURCE_LABEL="[$number] $SOURCE_LABEL"
+    fi
+    # An empty dead value is a pane that is gone, 1 a pane whose program has exited.
+    if [ "$dead" != 0 ]; then
         note "Dashboard: the pane this mirror showed is closed." "$2"
         return 1
     fi
-    if [ "${rest%%$'\t'*}" = 1 ]; then
+    if [ "$inmode" = 1 ]; then
         note "Dashboard: $SOURCE_LABEL is in copy mode; leave copy mode there first." "$2"
         return 1
     fi
@@ -230,7 +307,7 @@ toggle() {
         note "Dashboard: this pane is not a mirror. Press the key on the pane to show, or on its mirror to remove it." "$client"
         return 0
     fi
-    label=$(tmux display-message -p -t "$target" "$LABEL" 2>/dev/null) || return 1
+    label=$(label_of "$target") || return 1
 
     mirror=$(find_mirror "$target")
     if [ -n "$mirror" ]; then
@@ -294,7 +371,7 @@ toggle() {
 
 mirror() {
     local src="$1" tick="$2" self="${TMUX_PANE:-}"
-    local out label inmode rest cap last="" lastlabel="" size
+    local out label meta sessions line group number inmode rest cap last="" lastlabel="" size
     # Not local: the SIGWINCH handler below must see them.
     W=0; H=0; winsig=0; lastwin=-1; sleeper=""; clear=1; settle=0; force=1
 
@@ -308,9 +385,10 @@ mirror() {
     }
     stty -echo </dev/tty 2>/dev/null
 
-    # One tmux call returns the source's title line, whether this pane is in a mode such
-    # as copy-mode, then the source rows. The trailing "x" keeps bash from stripping the
-    # empty rows at the end of the capture.
+    # One tmux call returns the source's session, group and title line, the sessions the
+    # session list numbers, whether this pane is in a mode such as copy-mode, then the source
+    # rows. The trailing "x" keeps bash from stripping the empty rows at the end of the
+    # capture.
     while :; do
         if [ "$winsig" = "$lastwin" ]; then
             if [ "$settle" = 1 ]; then
@@ -323,15 +401,33 @@ mirror() {
                 sleeper=""
             fi
         fi
-        out=$(tmux display-message -p -t "$src" "$LABEL" \; display-message -p -t "$self" '#{pane_in_mode}' \
+        out=$(tmux display-message -p -t "$src" $'#{session_id}\t#{session_group}\t'"$LABEL" \
+            \; list-sessions -F $'#{session_id}\t#{session_group}' \
+            \; display-message -p -t "$self" '#{pane_in_mode}' \
             \; capture-pane -p -e -N -t "$src" 2>/dev/null && printf x) || exit 0
         out=${out%x}
-        rest=${out#*$'\n'}                                   # everything after the title line
-        inmode=${rest%%$'\n'*}                               # second line: 1 while this pane is in a mode
         if [ "$out" = "$last" ] && [ "$winsig" = "$lastwin" ] && [ "$force" != 1 ]; then
             continue
         fi
         force=0
+        meta=${out%%$'\n'*}                                 # session id, group and label of the source
+        rest=${out#*$'\n'}                                  # the session list, then the in-mode line and the rows
+        sessions=""
+        while :; do
+            line=${rest%%$'\n'*}
+            case $line in
+                \$[0-9]*) sessions=$sessions$line$'\n'; rest=${rest#*$'\n'} ;;
+                *) break ;;
+            esac
+        done
+        inmode=${rest%%$'\n'*}                               # 1 while this pane is in a mode
+        case $inmode in
+            0|1) ;;
+            # A session group name can hold a newline (new-session -t with a name that is no
+            # session makes the group's name from it as it is), and then the session list
+            # cannot be told apart from the rows: keep the last frame rather than draw it.
+            *) continue ;;
+        esac
         if [ "$winsig" != "$lastwin" ]; then
             read_size
             lastwin=$winsig
@@ -348,7 +444,10 @@ mirror() {
                 tmux clear-history -t "$self" >/dev/null 2>&1
             fi
         fi
-        label=${out%%$'\n'*}
+        label=${meta##*$'\t'}                                # the label comes last; a group can hold tabs
+        group=${meta%$'\t'*}; group=${group#*$'\t'}
+        number=$(printf '%s' "$sessions" | list_number "${meta%%$'\t'*}" "$group")
+        [ -z "$number" ] || label="[$number] $label"
         if [ "$label" != "$lastlabel" ]; then
             lastlabel=$label
             tmux select-pane -t "$self" -T "$label"
