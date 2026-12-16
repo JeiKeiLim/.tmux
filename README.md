@@ -13,7 +13,7 @@ Modification lists:
 
 - Use hightlighted panes as default
 - Add syncrhonize-pane shortcut to `<prefix> C+s`
-- Show a live copy of a pane in a `dashboard` session with `<prefix> C+w`, and type messages to it from there with `Enter`
+- Show a live copy of a pane in a `dashboard` session with `<prefix> C+w`, type messages to it from there with `Enter`, and jump to it with `g d`
 
 
 Installation
@@ -200,7 +200,8 @@ This configuration uses the following bindings:
  - `<prefix> m` toggles mouse mode on or off
  - `<prefix> C-w` shows the active pane, live, in the `dashboard` session,
    or stops showing it when it is already shown; in the dashboard, `Enter`
-   in a mirror types a message to that pane
+   in a mirror types a message to that pane, and `g d` goes to the pane it
+   shows
 
  - `<prefix> U` launches Urlview (if available)
  - `<prefix> F` launches Facebook PathPicker (if available)
@@ -427,18 +428,25 @@ set -g @resurrect-hook-post-save-layout "~/.tmux/dashboard.sh resurrect"
   `Tab` completes session names in the line instead. The message goes to
   whatever runs in the pane, so when that is a shell, `Enter` runs it as a
   command.
+- In a mirror that is in no mode, type `g` then `d` to go to the pane the
+  mirror shows: the client switches to that pane's session, window and pane,
+  and a zoomed window stays zoomed. If the pane is gone, a note says so and
+  the client stays in the dashboard. In a mode, such as copy mode or the
+  session list, the keys go to that mode as usual, and in a pane of the
+  dashboard session that is not a mirror they go to that pane. Press
+  `<prefix> BTab` (last session) to come back to the dashboard.
 - A window or a pane opened in the dashboard session, with `prefix c` or
-  `prefix -` for instance, is not a mirror: `Enter` in it goes to that pane,
-  as in any other session. In the dashboard window, such a pane has no
-  scrollback and a title above it, like the mirrors.
+  `prefix -` for instance, is not a mirror: `Enter`, `g` and `d` in it go to
+  that pane, as in any other session. In the dashboard window, such a pane
+  has no scrollback and a title above it, like the mirrors.
 - When closing the last mirror ends the dashboard session while a terminal is
   showing it, tmux moves that terminal to the session that was used most
   recently, so whatever is typed next goes to that session. While a window or
   a pane of the dashboard session is left, the terminal stays there.
 - The second `run-shell` line gives the dashboard session its keys, `Enter`
-  among them. The keys are a copy of the keys that work without the prefix,
-  such as the mouse; the copy is made when this line runs and when a mirror is
-  added.
+  and the `g d` sequence among them. The keys are a copy of the keys that
+  work without the prefix, such as the mouse; the copy is made when this line
+  runs and when a mirror is added.
 - The last line keeps tmux-resurrect from saving the dashboard session: its
   mirrors cannot be restored after a restart, and windows opened in that
   session are not saved either. It is only needed with tmux-resurrect.

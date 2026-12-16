@@ -12,14 +12,16 @@
 # A mirror is an ordinary pane running this script. It captures the source pane about
 # once a second and redraws the result, colours kept; what does not fit is left out,
 # starting from the top right. It always shows the live screen, not the scrolled view of
-# copy mode. Keys typed in the dashboard do not reach the mirrored program, with one
-# exception: Enter in a mirror that is in no mode opens a line in which a message to the
-# mirrored pane can be typed; when that pane is closed or in copy mode, a note says so
-# instead. Enter sends the message to that pane, as if it had been typed there followed by
-# Enter; Escape closes the line without sending anything. A message is a single line. In a
-# mode of the mirror, copy mode or the session list for instance, Enter goes to that mode, as
-# in any other pane. In a pane of the dashboard session that is not a mirror, a window or a
-# pane opened there, Enter goes to that pane, as in any other session.
+# copy mode. Keys typed in the dashboard do not reach the mirrored program. Enter in a mirror
+# that is in no mode opens a line in which a message to the mirrored pane can be typed; when
+# that pane is closed or in copy mode, a note says so instead. Enter sends the message to
+# that pane, as if it had been typed there followed by Enter; Escape closes the line without
+# sending anything. A message is a single line. g then d in a mirror that is in no mode moves
+# the client to the pane the mirror shows, its session, window and pane; a zoomed window
+# stays zoomed, and when the pane it shows is gone a note says so and the client stays. In a
+# mode of the mirror, copy mode or the session list for instance, Enter and g d go to that
+# mode, as in any other pane. In a pane of the dashboard session that is not a mirror, a
+# window or a pane opened there, Enter, g and d go to that pane, as in any other session.
 #
 # Needs tmux 3.4 or newer and bash 3 or newer.
 #
@@ -29,6 +31,7 @@
 #   keys                               sets the keys of the dashboard session (see .tmux.conf.local)
 #   prompt <pane-number> <client-tty>  opens the line a message is typed in (Enter in a mirror)
 #   send <pane-number> <client-tty>    sends that message (run when the line is sent with Enter)
+#   go <pane-number> <client-tty>      moves the client to the pane a mirror shows (g d in a mirror)
 #   resurrect <save-file>              tmux-resurrect hook, see below
 #
 # Option:
@@ -44,8 +47,10 @@ SESSION=dashboard
 SESSION_ID="=$SESSION:"
 WINDOW="=$SESSION:$SESSION"
 # The key table of the dashboard session: Enter in a mirror that is in no mode opens the message
-# line, see keys.
+# line, and g switches the client to KEYS_G, where d moves it to the pane the mirror shows, see
+# keys.
 KEYS=dashboard
+KEYS_G=dashboard-g
 # The tmux option in which keys keeps the path of this script, for the commands tmux runs.
 SCRIPT=@dashboard_script
 
@@ -151,27 +156,29 @@ label_of() {
 }
 
 # Gives the dashboard session its own key table, in which Enter in a mirror that is in no mode
-# opens the line for a message to the mirrored pane; in every other pane of the session Enter
-# goes to the pane, as in any other session. A session looks keys up in its key table only,
-# not in the root table as well, so the root table is copied first: without the copy, a click
-# would no longer select a pane in the dashboard. The copy is fresh when a mirror is added and
-# when the configuration is loaded; keys of the root table that change in between wait for the
-# next of the two.
+# opens the line for a message to the mirrored pane, and g starts the sequence g d that moves
+# the client to the pane the mirror shows; in every other pane of the session these keys go to
+# the pane, as in any other session. A session looks keys up in its key table only, not in the
+# root table as well, so the root table is copied first: without the copy, a click would no
+# longer select a pane in the dashboard. The copy is fresh when a mirror is added and when the
+# configuration is loaded; keys of the root table that change in between wait for the next of
+# the two.
 keys() {
     tmux unbind -T "$KEYS" -a >/dev/null 2>&1            # also drops copies of keys since unbound
+    tmux unbind -T "$KEYS_G" -a >/dev/null 2>&1
     # The key table is printed before the key and the command, so the first -T root is the one.
     # Only that name is replaced in the line as it is printed: to rebuild the line from its
     # fields would squeeze the spaces inside a quoted argument.
     tmux list-keys -T root 2>/dev/null \
         | LC_ALL=C awk -v keys="$KEYS" '$1 == "bind-key" { sub(/-T root /, "-T " keys " ") } { print }' \
         | tmux source-file -
-    # The binding keeps the path of this script. A copy of an older script put in its place
-    # would answer Enter with its usage text.
+    # The bindings keep the path of this script. A copy of an older script put in its place
+    # would answer the subcommands they run with its usage text.
     # The line opens only in a mirror that is in no mode. In any other session Enter is not
     # bound, and a pane that is in no mode gets the key. The key table counts for every pane
     # of the session, so the same must hold for a pane of the dashboard session that is not a
-    # mirror, such as a window or a pane opened there: Enter goes to that pane. A mirror is
-    # known by @dashboard_source, which toggle sets on each mirror (see can_send).
+    # mirror, such as a window or a pane opened there: Enter and g d go to that pane. A mirror
+    # is known by @dashboard_source, which toggle sets on each mirror (see can_send).
     # A pane in a mode gets its keys from the key table of the session when the mode has no
     # table of its own (the session list, the buffer list, the clock) or has none for the key
     # (Enter in emacs copy mode). Enter is bound here, so in a mode it must act as it does in
@@ -182,8 +189,18 @@ keys() {
     # a format is not expanded in a binding). It gives a key to a mode without a table of its
     # own only when run for the client that pressed the key, as it is from here; from the
     # command line or from run-shell that key would be dropped.
+    # g d, to go to the pane the mirror shows (see go): g moves the client to the table KEYS_G and
+    # d there runs go. tmux returns the client to its session table before a binding runs, so g
+    # sets it to KEYS_G; a key not bound there is looked up in the dashboard table, and dropped
+    # if not bound there either. Both keys are guarded like Enter: they act only in a mirror that
+    # is in no mode, and go to the pane with send-keys anywhere else. d is guarded again, since
+    # the active pane can have changed while the client waited for the second key. go is waited
+    # for, as prompt and send are: a key typed right after d waits in tmux's queue and reaches
+    # the pane switched to instead of the mirror.
     tmux set-option -g "$SCRIPT" "$SELF" \; \
-        bind -T "$KEYS" Enter "if -F '#{?@dashboard_source,#{?pane_in_mode,0,1},0}' { run-shell \"#{q:$SCRIPT} prompt #{pane_id} #{client_tty}\" } { send-keys Enter }"
+        bind -T "$KEYS" Enter "if -F '#{?@dashboard_source,#{?pane_in_mode,0,1},0}' { run-shell \"#{q:$SCRIPT} prompt #{pane_id} #{client_tty}\" } { send-keys Enter }" \; \
+        bind -T "$KEYS" g "if -F '#{?@dashboard_source,#{?pane_in_mode,0,1},0}' { switch-client -T $KEYS_G } { send-keys g }" \; \
+        bind -T "$KEYS_G" d "if -F '#{?@dashboard_source,#{?pane_in_mode,0,1},0}' { run-shell \"#{q:$SCRIPT} go #{pane_id} #{client_tty}\" } { send-keys d }"
     # Only the session the dashboard made: a session of the same name that it did not make is left alone.
     if [ "$(tmux show-options -qv -t "$SESSION_ID" @dashboard 2>/dev/null)" = 1 ]; then
         tmux set-option -q -t "$SESSION_ID" key-table "$KEYS"
@@ -280,6 +297,33 @@ send() {
         return 1
     fi
     note "Dashboard: sent to $SOURCE_LABEL" "$client"
+}
+
+# Moves the client behind $2 to the pane a mirror shows: for the mirror pane %$1, the session,
+# window and pane of the pane it mirrors, keeping a zoomed window zoomed. g then d in a mirror
+# that is in no mode runs this (see keys). When the mirrored pane is gone, a note says so on that
+# client and 1 is returned.
+go() {
+    local pane="${1#%}" client="$2" info source
+    info=$(tmux display-message -p -t "%$pane" $'#{pane_id}\t#{@dashboard_source}' 2>/dev/null) || info=
+    if [ -z "${info%%$'\t'*}" ]; then
+        note "Dashboard: this mirror is closed." "$client"
+        return 1
+    fi
+    source=${info#*$'\t'}
+    if [ -z "$source" ]; then
+        note "Dashboard: this pane is not a mirror." "$client"
+        return 1
+    fi
+    # A closed pane is not an error here: display-message prints empty values for it.
+    if [ -z "$(tmux display-message -p -t "$source" '#{pane_id}' 2>/dev/null)" ]; then
+        note "Dashboard: the pane this mirror showed is closed." "$client"
+        return 1
+    fi
+    if ! tmux switch-client -Z -c "$client" -t "$source"; then
+        note "Dashboard: could not go to the pane this mirror shows." "$client"
+        return 1
+    fi
 }
 
 toggle() {
@@ -765,7 +809,7 @@ END {
 
 '
 
-# tmux runs toggle, prompt and send from a key, keys when the configuration is loaded, and
+# tmux runs toggle, prompt, send and go from a key, keys when the configuration is loaded, and
 # resurrect from a hook of tmux-resurrect; all through run-shell. run-shell shows whatever such a
 # command prints, and the fact that it failed, in a pane: it puts that pane in view mode with the
 # text. A mirror is the command of its pane instead: whatever it prints is written into the pane,
@@ -773,11 +817,11 @@ END {
 # and always end with success.
 cmd=${1:-}
 case "$cmd" in
-    toggle|mirror|keys|prompt|send|resurrect)
+    toggle|mirror|keys|prompt|send|go|resurrect)
         exec 2>/dev/null
         shift
         "$cmd" "$@"
         exit 0 ;;
-    *) printf 'usage: %s toggle|mirror|keys|prompt|send|resurrect ...\n' "$0" >&2; exit 2 ;;
+    *) printf 'usage: %s toggle|mirror|keys|prompt|send|go|resurrect ...\n' "$0" >&2; exit 2 ;;
 esac
 
